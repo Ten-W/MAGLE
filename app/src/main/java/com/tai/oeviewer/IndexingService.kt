@@ -12,8 +12,28 @@ class IndexingService : Service() {
     companion object {
         private const val CHANNEL = "library-index"
         private const val NOTIFICATION = 31
+        private val main = android.os.Handler(android.os.Looper.getMainLooper())
+        private var jobs = 0
+        private var active: IndexingService? = null
+
+        // A cache hit can finish before Android delivers onStartCommand.
+        @Synchronized fun begin(context: android.content.Context, mode: String = "index") {
+            androidx.core.content.ContextCompat.startForegroundService(context,
+                Intent(context, IndexingService::class.java).putExtra(mode, true))
+            jobs++
+        }
+
+        fun finish() {
+            main.post {
+                synchronized(this) {
+                    jobs--
+                    if (jobs == 0) active?.let { it.stopSelfResult(it.latestStart) }
+                }
+            }
+        }
     }
 
+    private var latestStart = 0
     private var wakeLock: PowerManager.WakeLock? = null
 
     override fun onCreate() {
@@ -51,10 +71,16 @@ class IndexingService : Service() {
                     .setContentText("未完成任务保留在手机，可在设置中重试")
                     .setOngoing(true).build())
         }
+        synchronized(Companion) {
+            latestStart = startId
+            active = this
+            if (jobs == 0) stopSelfResult(startId)
+        }
         return START_NOT_STICKY
     }
 
     override fun onDestroy() {
+        synchronized(Companion) { if (active === this) active = null }
         wakeLock?.takeIf { it.isHeld }?.release()
         super.onDestroy()
     }

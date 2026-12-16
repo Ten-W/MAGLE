@@ -14,8 +14,8 @@ android {
         applicationId = "com.tai.oeviewer"
         minSdk = 29
         targetSdk = 36
-        versionCode = 117
-        versionName = "0.8.93"
+        versionCode = 118
+        versionName = "0.8.94"
         testInstrumentationRunner = "com.tai.oeviewer.ReleaseSmokeInstrumentation"
         // MAGLE's public client registration; existing OE Link tokens remain isolated.
         val oneDriveId = providers.gradleProperty("magleOneDriveClientId")

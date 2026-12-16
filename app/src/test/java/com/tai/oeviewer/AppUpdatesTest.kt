@@ -24,10 +24,10 @@ class AppUpdatesTest {
             assertTrue(runCatching { fetchAppRelease("0.8.59", listOf("$root/api", "$root/api")) }.isFailure)
         } finally { server.stop(0) }
     }
-    @Test fun aboutHasOnlyTwoRowsAndNoStartupUpdateRequest() {
+    @Test fun aboutIncludesDiagnosticsAndNoStartupUpdateRequest() {
         val source = java.io.File("src/main/java/com/tai/oeviewer/MainActivity.kt").readText()
         val about = source.substringAfter("private fun SettingsAbout()").substringBefore("private fun openProjectPage")
-        assertEquals(2, Regex("ListItem\\(colors").findAll(about).count())
+        assertEquals(3, Regex("ListItem\\(colors").findAll(about).count())
         assertFalse(about.contains("Text(APP_REPOSITORY)"))
         assertFalse(source.contains("appUpdateOnOpen"))
         val startup = source.substringAfter("override fun onCreate").substringBefore("override fun onStart")

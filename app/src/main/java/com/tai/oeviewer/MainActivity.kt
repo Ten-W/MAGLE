@@ -283,16 +283,16 @@ class MainActivity : ComponentActivity() {
     private var categorySavePending by mutableStateOf(false)
     private var attemptedTagResume = false
 
-    private fun queueEdit(action: () -> Unit) {
+    private fun queueEdit(mode: String = "editing", action: () -> Unit) {
         val resume = indexing
         if (resume) pauseIndexForEdit = true
-        ContextCompat.startForegroundService(this, Intent(this, IndexingService::class.java).putExtra("editing", true))
+        IndexingService.begin(this, mode)
         work.execute {
             try { action() }
             catch (error: Exception) { showError("素材库更新中断", error) }
             finally {
                 pauseIndexForEdit = false
-                stopService(Intent(this, IndexingService::class.java))
+                IndexingService.finish()
                 runOnUiThread {
                     batchBusy = false
                     if (resume && !isDestroyed) {
@@ -409,7 +409,6 @@ class MainActivity : ComponentActivity() {
     private var moveTagsOpen by mutableStateOf(false)
     private var deleteFoldersCandidate by mutableStateOf<Set<String>>(emptySet())
     private var themeMode by mutableIntStateOf(0) // 0 system, 1 dark, 2 light
-    private var themeColor by mutableStateOf("wallpaper")
     private var accentColor by mutableStateOf("wallpaper")
     private var detailAssets = emptyList<AssetMeta>()
     private var selectionAssets by mutableStateOf<List<AssetMeta>>(emptyList())
@@ -482,6 +481,21 @@ class MainActivity : ComponentActivity() {
         if (uri != null && libraries.isNotEmpty()) exportIndexes(libraries, uri)
     }
     private var importedIndex: ImportedIndex? = null
+    private val logPicker = registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+        if (uri != null) lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    val log = Diagnostics.snapshot()
+                    checkNotNull(contentResolver.openOutputStream(uri, "wt")).bufferedWriter().use { it.write(log) }
+                }
+                Toast.makeText(this@MainActivity, "诊断日志已导出", Toast.LENGTH_SHORT).show()
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                Toast.makeText(this@MainActivity, "导出失败，请更换保存位置", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     private val exportIndexPicker = registerForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
         val saved = exportIndexLibrary
         exportIndexLibrary = null
@@ -523,12 +537,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Diagnostics.start(noBackupFilesDir)
         appRelease = appDownload.savedRelease()
         val viewerPrefs = getSharedPreferences("viewer", MODE_PRIVATE)
         directoryPinned = viewerPrefs.getBoolean("directoryPinned", false)
         themeMode = viewerPrefs.getInt("themeMode", 0).coerceIn(0, 2)
-        themeColor = viewerPrefs.getString("themeColor", "wallpaper").orEmpty().takeIf(AppColors::valid) ?: "wallpaper"
-        accentColor = viewerPrefs.getString("accentColor", themeColor.takeUnless { it == "black" } ?: "wallpaper").orEmpty().takeIf(AppColors::valid) ?: "wallpaper"
+        accentColor = viewerPrefs.getString("accentColor", "wallpaper").orEmpty().takeIf(AppColors::valid) ?: "wallpaper"
+        if (accentColor in listOf("black", "white", "#000000", "#FFFFFF")) accentColor = "mono"
         viewMode = runCatching { AssetViewMode.valueOf(viewerPrefs.getString("mode", "WATERFALL")!!) }.getOrDefault(AssetViewMode.WATERFALL)
         gridCellSize = LibraryLogic.resizeCell(viewerPrefs.getFloat("gridSize", 112f), 1f, 32f, 2048f)
         waterfallCellSize = LibraryLogic.resizeCell(viewerPrefs.getFloat("waterfallSize", 140f), 1f, 32f, 2048f)
@@ -576,7 +591,7 @@ class MainActivity : ComponentActivity() {
         getSharedPreferences("viewer", MODE_PRIVATE).edit().putString("mode", viewMode.name)
             .putFloat("gridSize", gridCellSize).putFloat("waterfallSize", waterfallCellSize)
             .putFloat("listHeight", listRowHeight).putFloat("folderScale", folderScale)
-            .putInt("themeMode", themeMode).putString("themeColor", themeColor).putString("accentColor", accentColor)
+            .putInt("themeMode", themeMode).putString("accentColor", accentColor)
             .putBoolean("directoryPinned", directoryPinned).apply()
     }
 
@@ -637,7 +652,7 @@ class MainActivity : ComponentActivity() {
             dark -> darkColorScheme()
             else -> lightColorScheme()
         }
-        val colors = remember(base, dark, themeColor, accentColor) { AppColors.scheme(base, dark, themeColor, accentColor) }
+        val colors = remember(base, dark, accentColor) { AppColors.scheme(base, dark, accentColor) }
         SideEffect {
             WindowCompat.getInsetsController(window, window.decorView).apply {
                 isAppearanceLightStatusBars = !dark
@@ -972,7 +987,7 @@ class MainActivity : ComponentActivity() {
                 }
                 SideEffect { directoryHeader = directoryLabel; directoryPull = pullFraction }
                 Row(
-                    Modifier.fillMaxSize().padding(horizontal = 12.dp),
+                    Modifier.fillMaxSize().padding(start = 12.dp, end = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (selectedFolderIds.isNotEmpty()) {
@@ -2964,6 +2979,7 @@ class MainActivity : ComponentActivity() {
                     if (error is CancellationException || error is InterruptedException) throw error
                     if (error is NoThumbnailException) { value = ThumbnailState(loading = false, unavailable = true); break }
                     val code = (error as? HttpFailure)?.code ?: 0
+                    Diagnostics.record(source.label + " · 缩略图", error)
                     Log.w("MAGLE", "Thumbnail ${asset.ext}: ${error.javaClass.simpleName}, HTTP $code")
                     if (attempt == 2 || !LibraryLogic.isTransientThumbnailFailure(code)) {
                         value = ThumbnailState(loading = false)
@@ -3106,7 +3122,7 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun SettingsAppearance() {
-        var colorTarget by remember { mutableStateOf<String?>(null) }
+        var choosingAccent by remember { mutableStateOf(false) }
         val modes = listOf(0 to "跟随系统", 1 to "深色", 2 to "浅色")
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(Modifier.height(48.dp), contentAlignment = Alignment.CenterStart) { Text("外观", style = MaterialTheme.typography.titleMedium) }
@@ -3119,56 +3135,48 @@ class MainActivity : ComponentActivity() {
                     })
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 ListItem(colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
-                    headlineContent = { Text("颜色") }, trailingContent = {
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            listOf("主题色", "强调色").forEach { title ->
-                                val value = if (title == "主题色") themeColor else accentColor
-                                val color = if (value == "wallpaper") {
-                                    if (title == "主题色") MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.primary
-                                } else AppColors.seed(value)
-                                IconButton(onClick = { colorTarget = title }) {
-                                    Box(Modifier.size(22.dp).background(color, CircleShape)
-                                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
-                                        .semantics { contentDescription = "选择$title" })
-                                }
-                            }
+                    headlineContent = { Text("强调色") }, trailingContent = {
+                        IconButton(onClick = { choosingAccent = true }) {
+                            Box(Modifier.size(24.dp).background(MaterialTheme.colorScheme.primary, CircleShape)
+                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
+                                .semantics { contentDescription = "选择强调色" })
                         }
                     })
             }
         }
-        colorTarget?.let { target -> key(target) {
-            val current = if (target == "主题色") themeColor else accentColor
-            var selectedColor by remember { mutableStateOf(current) }
-            fun applyColor() {
-                if (target == "主题色") themeColor = selectedColor else accentColor = selectedColor
-                saveViewerPreferences(); colorTarget = null
+        if (choosingAccent) {
+            var choice by remember { mutableStateOf(accentColor) }
+            val dark = MaterialTheme.colorScheme.background == androidx.compose.ui.graphics.Color.Black
+            val palette = listOf("自动黑白" to "mono") + AppColors.presets.drop(2) + ("跟随壁纸" to "wallpaper")
+            val base = when {
+                Build.VERSION.SDK_INT < 31 -> if (dark) darkColorScheme() else lightColorScheme()
+                dark -> dynamicDarkColorScheme(this)
+                else -> dynamicLightColorScheme(this)
             }
-            AlertDialog(onDismissRequest = { colorTarget = null }, title = { Text("选择$target") },
-                text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    AppColors.presets.chunked(4).forEach { row ->
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AlertDialog(onDismissRequest = { choosingAccent = false }, title = { Text("选择强调色") },
+                text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    palette.chunked(4).forEach { row ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             row.forEach { (name, value) ->
-                                val chosen = selectedColor != "wallpaper" && AppColors.seed(selectedColor) == AppColors.seed(value)
-                                Surface(onClick = { selectedColor = value },
-                                    modifier = Modifier.weight(1f).semantics { selected = chosen },
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = androidx.compose.ui.graphics.Color.Transparent,
-                                    border = androidx.compose.foundation.BorderStroke(if (chosen) 2.dp else 1.dp,
-                                        if (chosen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant)) {
-                                    Column(Modifier.padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Box(Modifier.size(28.dp).background(AppColors.seed(value), CircleShape)
-                                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape))
-                                        Text(name, style = MaterialTheme.typography.labelMedium)
+                                val chosen = choice == value
+                                val swatch = remember(base, dark, value) { AppColors.scheme(base, dark, value) }
+                                IconButton(onClick = { choice = value }, modifier = Modifier.size(48.dp)
+                                    .semantics { selected = chosen; contentDescription = name }) {
+                                    Box(Modifier.size(44.dp).then(if (chosen) Modifier.border(2.dp, swatch.primary, CircleShape) else Modifier)
+                                        .padding(5.dp).background(swatch.primary, CircleShape), contentAlignment = Alignment.Center) {
+                                        if (chosen) Icon(Icons.Default.Check, null, Modifier.size(19.dp), tint = swatch.onPrimary)
                                     }
                                 }
                             }
                         }
                     }
-                    TextButton(onClick = { selectedColor = "wallpaper" }, modifier = Modifier.semantics { selected = selectedColor == "wallpaper" }) { Text("跟随壁纸") }
-                } }, confirmButton = { TextButton(onClick = ::applyColor) { Text("应用") } },
-                dismissButton = { TextButton(onClick = { colorTarget = null }) { Text("取消") } })
-        } }
+                    Text(palette.firstOrNull { it.second == choice }?.first ?: "自定义颜色",
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.align(Alignment.CenterHorizontally))
+                } }, confirmButton = { TextButton(onClick = {
+                    accentColor = choice; saveViewerPreferences(); choosingAccent = false
+                }) { Text("应用") } }, dismissButton = { TextButton(onClick = { choosingAccent = false }) { Text("取消") } })
+        }
     }
 
     @Composable
@@ -3193,6 +3201,10 @@ class MainActivity : ComponentActivity() {
                     }, enabled = !appUpdateChecking && !appDownloadState.busy && !appInstallBusy) {
                         Text(if (appInstallBusy) "校验中…" else if (appRelease != null) appDownloadState.button else "检查更新")
                     } })
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                ListItem(colors = colors, headlineContent = { Text("诊断日志") },
+                    supportingContent = { Text("仅保存在本机，连接失败后可导出反馈") },
+                    trailingContent = { TextButton(onClick = { logPicker.launch("MAGLE-诊断-" + System.currentTimeMillis() + ".txt") }) { Text("导出") } })
             }
         }
         if (appReleaseDialogOpen) appRelease?.let { release ->
@@ -3912,7 +3924,7 @@ class MainActivity : ComponentActivity() {
                 }
             }.onFailure {
                 runOnUiThread { remoteConnecting = false }
-                showError("连接素材库失败，请检查路径和权限", it)
+                showError("连接素材库失败，请检查路径和权限", it, LibrarySource.valueOf(config.getString("kind")))
             }
         }
     }
@@ -4145,6 +4157,7 @@ class MainActivity : ComponentActivity() {
         val uri = Uri.parse(url.trim())
         val allowedHttp = getSharedPreferences("library", MODE_PRIVATE).getBoolean("allowLanWebDavHttp", false) && UploadLogic.isPrivateHttpUrl(url.trim())
         if (uri.scheme != "https" && !allowedHttp || uri.host.isNullOrBlank() || uri.userInfo != null || uri.query != null || uri.fragment != null) {
+            Diagnostics.record("WebDAV · 地址校验失败或未允许局域网 HTTP")
             Toast.makeText(this, "请输入不带查询参数的 HTTPS 素材库地址", Toast.LENGTH_LONG).show()
             return
         }
@@ -4257,12 +4270,17 @@ class MainActivity : ComponentActivity() {
         val resetNavigation = id != libraryId || !libraryLoaded
         indexing = true
         updateStatus("正在读取 $name 的目录…")
-        ContextCompat.startForegroundService(this, Intent(this, IndexingService::class.java))
+        IndexingService.begin(this, "index")
+        val origin = source
+        val started = System.nanoTime()
+        Diagnostics.record(origin.label + " · 开始读取目录")
+        var stage = "目录 metadata.json"
         work.execute {
             runCatching {
                 val metadata = JSONObject(String(
                     retry(5) { readLibraryFile(id, "metadata.json") }, StandardCharsets.UTF_8
                 ))
+                stage = "清单 mtime.json"
                 val mtime = JSONObject(String(
                     retry(5) { readLibraryFile(id, "mtime.json") }, StandardCharsets.UTF_8
                 ))
@@ -4276,6 +4294,7 @@ class MainActivity : ComponentActivity() {
                 val previous = runCatching { JSONObject(indexCacheFile().readText()) }.getOrNull()
                 val unlisted = previous?.optJSONArray("unlisted")
                 // ponytail: automatic refresh trusts Eagle's manifest; manual update scans for unlisted additions.
+                stage = "枚举素材目录"
                 val itemIds = if (source == LibrarySource.ONEDRIVE && id == libraryId && !save && !fullScan && unlisted != null && mtimes.isNotEmpty())
                     LibraryLogic.refreshItemIds(mtimes.keys, unlisted)
                     else if (source == LibrarySource.WEBDAV && mtimes.isNotEmpty()) mtimes.keys
@@ -4305,11 +4324,13 @@ class MainActivity : ComponentActivity() {
                     status = "已连接 $name。"
                     if (!attemptedTagResume && pendingTagRename() != null && canUpload()) runTagRename()
                 }
+                Diagnostics.record(origin.label + " · 目录已读取 · " + (System.nanoTime() - started) / 1_000_000 + " ms")
+                stage = "建立索引"
                 buildAssetIndex(itemIds, mtimes)
-            }.onFailure {
+            }.also { IndexingService.finish() }.onFailure {
                 runOnUiThread { indexing = false; pullRefreshFeedbackPending = false }
-                stopService(Intent(this, IndexingService::class.java))
-                showError("无法打开 Eagle 素材库", it)
+                Diagnostics.record(origin.label + " · $stage · " + (System.nanoTime() - started) / 1_000_000 + " ms", it)
+                showError("无法打开 Eagle 素材库", it, origin)
             }
         }
     }
@@ -4324,7 +4345,6 @@ class MainActivity : ComponentActivity() {
         var missing = itemIds.filterNot { it in cached || it in ignored }
         if (missing.isEmpty()) {
             saveIndexCache(cached.values, ignored, itemIds.size, 0, itemIds - mtimes.keys)
-            stopService(Intent(this, IndexingService::class.java))
             runOnUiThread { refreshSettings() }
             runOnUiThread {
                 indexing = false; indexDone = itemIds.size; indexProgress = 1f
@@ -4356,6 +4376,7 @@ class MainActivity : ComponentActivity() {
                     result.onSuccess { asset ->
                         if (asset == null) ignored[id] = mtimes[id] ?: 0L else cached[id] = asset
                     }.onFailure {
+                        Diagnostics.record(source.label + " · 素材索引", it)
                         failures += id
                         Log.w("MAGLE", "Index metadata failed: ${it.javaClass.simpleName}, HTTP ${(it as? HttpFailure)?.code ?: 0}")
                     }
@@ -4381,7 +4402,6 @@ class MainActivity : ComponentActivity() {
             missing = failures
         }
         saveIndexCache(cached.values, ignored, itemIds.size, missing.size, itemIds - mtimes.keys)
-        stopService(Intent(this, IndexingService::class.java))
         runOnUiThread {
             indexing = false
             refreshSettings()
@@ -4951,8 +4971,7 @@ class MainActivity : ComponentActivity() {
         if (!canUpload() || batchBusy) return
         batchBusy = true
         uploadMessage = "正在准备上传…"
-        ContextCompat.startForegroundService(this, Intent(this, IndexingService::class.java).putExtra("upload", true))
-        queueEdit {
+        queueEdit("upload") {
             var succeeded = 0
             var failed = 0
             var lastFailure: Throwable? = null
@@ -4974,7 +4993,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             } catch (error: Throwable) { lastFailure = error } finally {
-                stopService(Intent(this, IndexingService::class.java))
+                lastFailure?.let { Diagnostics.record(source.label + " · 上传", it) }
                 val message = "上传完成 $succeeded 个素材" + if (failed > 0 || lastFailure != null) "；部分未完成，可重试。${lastFailure?.message.orEmpty().take(180)}" else ""
                 runOnUiThread {
                     batchBusy = false
@@ -5414,6 +5433,23 @@ class MainActivity : ComponentActivity() {
 
     private val webDavClient by lazy {
         okhttp3.OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
+            .addInterceptor { chain ->
+                val request = chain.request()
+                val label = "WebDAV " + request.url.scheme + " " + request.method
+                val started = System.nanoTime()
+                fun elapsed() = (System.nanoTime() - started) / 1_000_000
+                try {
+                    val response = chain.proceed(request)
+                    if (!response.isSuccessful || request.method == "PROPFIND" ||
+                        request.url.pathSegments.last() == "mtime.json") {
+                        Diagnostics.record("$label HTTP " + response.code + " · " + elapsed() + " ms")
+                    }
+                    response
+                } catch (e: java.io.IOException) {
+                    Diagnostics.record("$label · " + elapsed() + " ms", e)
+                    throw e
+                }
+            }
             .connectTimeout(20, TimeUnit.SECONDS).readTimeout(90, TimeUnit.SECONDS).writeTimeout(90, TimeUnit.SECONDS).build()
     }
 
@@ -5806,8 +5842,9 @@ class MainActivity : ComponentActivity() {
 
     private fun updateStatus(message: String) = runOnUiThread { status = message }
 
-    private fun showError(title: String, error: Throwable) = runOnUiThread {
-        Log.e("MAGLE", title, error)
+    private fun showError(title: String, error: Throwable, origin: LibrarySource = source) = runOnUiThread {
+        val code = (error as? HttpFailure)?.code
+        Diagnostics.record(origin.label + " · $title" + (code?.let { " HTTP $it" } ?: ""), error)
         status = "$title：${error.message ?: "未知错误"}"
         Toast.makeText(this, status, Toast.LENGTH_LONG).show()
     }

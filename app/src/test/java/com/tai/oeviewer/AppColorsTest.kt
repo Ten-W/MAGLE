@@ -19,29 +19,29 @@ class AppColorsTest {
         for (dark in listOf(true, false)) {
             val base = if (dark) darkColorScheme() else lightColorScheme()
             for (value in AppColors.presets.map { it.second } + listOf("#FAECFA", "#182D60")) {
-                val colors = AppColors.scheme(base, dark, "#000000", value)
+                val colors = AppColors.scheme(base, dark, value)
                 if (dark) assertEquals(0xff000000.toInt(), colors.background.toArgb())
                 val bright = maxOf(colors.primary.luminance(), colors.onPrimary.luminance())
                 val dim = minOf(colors.primary.luminance(), colors.onPrimary.luminance())
                 assertTrue((bright + .05f) / (dim + .05f) >= 4.5f)
             }
         }
-        val white = AppColors.scheme(darkColorScheme(), true, "#000000", "#FFFFFF")
+        val white = AppColors.scheme(darkColorScheme(), true, "#FFFFFF")
         assertEquals(0xffffffff.toInt(), white.primary.toArgb())
         assertEquals(0xff000000.toInt(), white.onPrimary.toArgb())
-        assertEquals(0xffffffff.toInt(), AppColors.scheme(lightColorScheme(), false, "#FFFFFF", "#000000").background.toArgb())
+        assertEquals(0xffffffff.toInt(), AppColors.scheme(lightColorScheme(), false, "#000000").background.toArgb())
     }
     @Test fun backgroundsAndAccentsAreIndependentAndBlackIsActuallyBlack() {
         for (dark in listOf(true, false)) {
             val base = if (dark) darkColorScheme() else lightColorScheme()
-            val blue = AppColors.scheme(base, dark, "hue:215", "hue:215")
-            val pink = AppColors.scheme(base, dark, "hue:215", "hue:335")
-            val green = AppColors.scheme(base, dark, "hue:145", "hue:215")
+            val blue = AppColors.scheme(base, dark, "hue:215")
+            val pink = AppColors.scheme(base, dark, "hue:335")
+            val mono = AppColors.scheme(base, dark, "mono")
             assertEquals(blue.background, pink.background)
             assertEquals(blue.surfaceContainerHigh, pink.surfaceContainerHigh)
             assertNotEquals(blue.primary, pink.primary)
-            assertEquals(blue.primary, green.primary)
-            val black = AppColors.scheme(base, dark, "black", "hue:335")
+            assertEquals(if (dark) -1 else 0xff000000.toInt(), mono.primary.toArgb())
+            val black = AppColors.scheme(base, dark, "hue:335")
             if (dark) { assertEquals(0xff000000.toInt(), black.background.toArgb()); assertEquals(black.background, black.surface) }
             val bright = maxOf(pink.primary.luminance(), pink.onPrimary.luminance())
             val dim = minOf(pink.primary.luminance(), pink.onPrimary.luminance())
