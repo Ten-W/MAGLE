@@ -1,14 +1,14 @@
 [
   {
-    "tag_name": "v0.8.93",
-    "html_url": "https://github.com/Ten-W/MAGLE/releases/tag/v0.8.93",
-    "body": "MAGLE 0.8.93 精简正式包，适用于 Android 10 及以上。\n\n- 列表取消整行底色和阴影，文件名更大，图片与文字、格式和大小的间距更清晰。\n- 素材详情加载主色前显示灰色圆点占位，固定区域高度，避免信息突然跳动。\n- 外观提供 12 种预设颜色，含纯黑、纯白、红色等；主题色和强调色分别选择，支持深色模式纯黑背景。\n- 包含此前的目录固定与展开动画、分类编辑、底栏滑动切页、设置底部色带及代码整理改进。\n\n69 项单元检查通过，列表多选与返回在平板上检查通过。沿用兼容签名，请直接覆盖安装，不要先卸载。\n\n部分来源功能受服务权限与协议能力限制；S3 仍为 Beta。重要素材请保留备份。\n",
+    "tag_name": "v0.8.94",
+    "html_url": "https://github.com/Ten-W/MAGLE/releases/tag/v0.8.94",
+    "body": "MAGLE 0.8.94 精简正式版，适用于 Android 10 及以上，可直接覆盖安装。\n\n- 新增诊断日志。遇到连接问题时，在新版重现后进入「设置 → 关于 → 诊断日志」导出文本，便于排查 WebDAV 等来源的连接失败。\n- 修复冷启动时索引任务快速结束可能导致的闪退。\n- 外观改为纯黑或纯白背景，简化强调色选择，支持自动黑白、预设色和跟随壁纸。\n- 调整视图切换按钮，使其与图片右边缘对齐。\n",
     "assets": [
       {
-        "name": "MAGLE-v0.8.93-release.apk",
-        "browser_download_url": "https://github.com/Ten-W/MAGLE/releases/download/v0.8.93/MAGLE-v0.8.93-release.apk",
+        "name": "MAGLE-v0.8.94-release.apk",
         "size": 7818901,
-        "digest": "sha256:008915972280830bff5602f1cac21d3173c2afb16650f846eaa0cb82f3928460"
+        "digest": "sha256:08a3ded421eaa7c7d51cc8fa789faf2f601107715ec562bd1e2808ec0c82d8be",
+        "browser_download_url": "https://github.com/Ten-W/MAGLE/releases/download/v0.8.94/MAGLE-v0.8.94-release.apk"
       }
     ]
   }
